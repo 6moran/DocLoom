@@ -5,6 +5,7 @@
 负责：PDF 解析 -> 分块 -> 向量构建 -> 产物记录。
 仅支持 KB 级任务：始终对该 kb_id 做 manifest diff、增量 chunk + FAISS 全量重建。
 """
+import logging
 import os
 import traceback
 
@@ -35,6 +36,8 @@ from docloom.infra.repos.index_repo import (
 )
 from docloom.settings import settings
 
+logger = logging.getLogger(__name__)
+
 
 def run_index_job(job_id: str) -> None:
     """执行 KB 级索引任务（Celery / BackgroundTasks 入口）。
@@ -63,6 +66,8 @@ def run_index_job(job_id: str) -> None:
 
 def _execute_kb_index_pipeline(job_id: str, kb_id: str) -> None:
     """KB 级增量索引主流程：diff → 删/重切 chunk → 全量 FAISS 重建 → 落 artifact。"""
+    # 整个任务共用一个管理器：Embeddings 客户端构造有连接开销，按文档重建会成倍放大
+    vsm = VectorStoreManager(get_default_config())
     # 1. 对比当前 manifest 与库内文档，得到 added/modified/deleted，并写入 job 的 diff_summary字段
     with Session(engine) as session:
         diff, new_map = record_kb_diff_on_job(session, job_id, kb_id)
@@ -81,8 +86,8 @@ def _execute_kb_index_pipeline(job_id: str, kb_id: str) -> None:
         with Session(engine) as session:
             delete_chunks_by_document_id(session, doc_id)
             session.commit()
-    _chunk_documents_for_index(diff["modified"], failed_parse)
-    _chunk_documents_for_index(diff["added"], failed_parse)
+    _chunk_documents_for_index(diff["modified"], failed_parse, vsm)
+    _chunk_documents_for_index(diff["added"], failed_parse, vsm)
 
     with Session(engine) as session:
         merge_job_parse_failures(session, job_id, failed_parse)
@@ -104,7 +109,7 @@ def _execute_kb_index_pipeline(job_id: str, kb_id: str) -> None:
     index_path = _index_path_for_kb(kb_id, next_version)
     os.makedirs(index_path, exist_ok=True)
 
-    _build_vector_index(kb_id, index_path)
+    _build_vector_index(kb_id, index_path, vsm)
     _touch_job_progress(job_id, 80)
 
     # 6. 登记新 artifact（含 manifest content_hash），切换为 active，并标记任务成功
@@ -127,7 +132,9 @@ def _touch_job_progress(job_id: str, progress: int) -> None:
         session.commit()
 
 
-def _chunk_documents_for_index(document_ids: list[str], failed_parse: list[str]) -> None:
+def _chunk_documents_for_index(
+    document_ids: list[str], failed_parse: list[str], vsm: VectorStoreManager
+) -> None:
     for doc_id in document_ids:
         with Session(engine) as session:
             set_document_status(session, doc_id, "indexing")
@@ -143,14 +150,16 @@ def _chunk_documents_for_index(document_ids: list[str], failed_parse: list[str])
                     from docloom.usecases.thumbnail_service import generate_document_thumbnail
 
                     generate_document_thumbnail(session, doc_id, pdf_path=temp_pdf_path)
-                n = _parse_and_chunk_document(doc_id, temp_pdf_path, filename)
+                n = _parse_and_chunk_document(doc_id, temp_pdf_path, filename, vsm)
             finally:
                 try:
                     if os.path.exists(temp_pdf_path):
                         os.remove(temp_pdf_path)
                 except Exception:
                     pass
-        except Exception:
+        except Exception as e:
+            # 单份文档失败不能拖垮整库任务，但必须留下可排查的原因
+            logger.warning("document %s parse failed: %s", doc_id, e)
             n = 0
         if n == 0:
             with Session(engine) as session:
@@ -163,11 +172,13 @@ def _index_path_for_kb(kb_id: str, version: int) -> str:
     return os.path.join(settings.INDEX_DIR, kb_id, f"v{version}")
 
 
-def _parse_and_chunk_document(document_id: str, temp_pdf_path: str, original_filename: str) -> int:
+def _parse_and_chunk_document(
+    document_id: str,
+    temp_pdf_path: str,
+    original_filename: str,
+    vsm: VectorStoreManager,
+) -> int:
     """解析 PDF 并分块，返回写入的 chunk 数量。调用方负责提供/清理 temp_pdf_path。"""
-    cfg = get_default_config()
-    vsm = VectorStoreManager(cfg)
-
     if os.path.getsize(temp_pdf_path) <= 0:
         raise ValueError(f"empty pdf: {temp_pdf_path}")
     docs = load_pdf_documents(temp_pdf_path, source_name=original_filename)
@@ -194,11 +205,10 @@ def _parse_and_chunk_document(document_id: str, temp_pdf_path: str, original_fil
     return len(chunks_to_create)
 
 
-def _build_vector_index(kb_id: str, index_path: str) -> None:
+def _build_vector_index(kb_id: str, index_path: str, vsm: VectorStoreManager) -> None:
     """全量重建知识库向量索引。"""
     from langchain_core.documents import Document as LCDocument
 
-    cfg = get_default_config()
     all_docs_for_index = []
 
     with Session(engine) as session:
@@ -230,4 +240,4 @@ def _build_vector_index(kb_id: str, index_path: str) -> None:
     if not all_docs_for_index:
         raise ValueError("没有可索引的文档内容")
 
-    VectorStoreManager(cfg).create_vector_store(all_docs_for_index, save_path=index_path)
+    vsm.create_vector_store(all_docs_for_index, save_path=index_path)

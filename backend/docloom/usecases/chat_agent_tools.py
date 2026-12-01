@@ -172,6 +172,7 @@ def build_chat_agent_tools(ctx: AgentToolContext) -> list:
         from docloom.usecases.chat_service import (
             INSUFFICIENT_RETRIEVAL_MSG,
             format_docs_for_prompt,
+            kb_retrieval_max_distance,
             normalize_question,
             retrieve_scoped_docs_cached,
         )
@@ -189,6 +190,7 @@ def build_chat_agent_tools(ctx: AgentToolContext) -> list:
                 base_filter=ctx.metadata_filter,
                 text=q,
             )
+            max_distance = kb_retrieval_max_distance(session, ctx.kb_id)
         # 预检同一问法：复用片段，跳过二次检索；问法变了仍检索（同步检索离场到线程）
         reuse = bool(ctx.preflight_docs) and normalize_question(q) == ctx.preflight_question
         if reuse:
@@ -204,6 +206,7 @@ def build_chat_agent_tools(ctx: AgentToolContext) -> list:
                 cache_redis=ctx.cache_redis,
                 artifact_id=ctx.artifact_id,
                 scope_token=retrieval_cache_scope_token(ctx.scope_token, named_doc_id),
+                max_distance=max_distance,
             )
         if not docs:
             return INSUFFICIENT_RETRIEVAL_MSG
@@ -219,7 +222,10 @@ def build_chat_agent_tools(ctx: AgentToolContext) -> list:
     @tool
     async def search_documents(keyword: str) -> str:
         """在当前范围内按关键词检索文档原文片段（向量相似度）。适合「搜索/查找/找某个词」。"""
-        from docloom.usecases.chat_service import retrieve_docs_with_retry
+        from docloom.usecases.chat_service import (
+            kb_retrieval_max_distance,
+            retrieve_docs_with_retry,
+        )
 
         kw = (keyword or "").strip().strip("\"'“”‘’")
         if not kw:
@@ -234,6 +240,7 @@ def build_chat_agent_tools(ctx: AgentToolContext) -> list:
                 base_filter=ctx.metadata_filter,
                 text=kw,
             )
+            max_distance = kb_retrieval_max_distance(session, ctx.kb_id)
         try:
             docs = await asyncio.to_thread(
                 retrieve_docs_with_retry,
@@ -241,6 +248,7 @@ def build_chat_agent_tools(ctx: AgentToolContext) -> list:
                 kw,
                 search_k=ctx.search_k,
                 metadata_filter=meta_filter,
+                max_distance=max_distance,
             )
         except Exception as e:
             logger.exception("search_documents failed: %s", e)

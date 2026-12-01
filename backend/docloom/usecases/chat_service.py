@@ -133,13 +133,15 @@ def _retrieval_cache_key(
     search_k: int,
     question_norm: str,
     scope_token: str,
+    max_distance: float | None = None,
 ) -> str:
     digest = hashlib.sha256(question_norm.encode("utf-8")).hexdigest()[:24]
     prefix = (getattr(settings, "CACHE_REDIS_PREFIX", "docloom:retrieve:") or "docloom:retrieve:").strip()
     rerank_tok = _rerank_cache_token()
+    dist_tok = f"d{max_distance:g}" if max_distance is not None else "d*"
     if rerank_tok is None:
-        return f"{prefix}{kb_id}:{artifact_id}:{search_k}:{scope_token}:{digest}"
-    return f"{prefix}{kb_id}:{artifact_id}:{search_k}:{rerank_tok}:{scope_token}:{digest}"
+        return f"{prefix}{kb_id}:{artifact_id}:{search_k}:{dist_tok}:{scope_token}:{digest}"
+    return f"{prefix}{kb_id}:{artifact_id}:{search_k}:{rerank_tok}:{dist_tok}:{scope_token}:{digest}"
 
 
 def _apply_rerank_or_degrade(question: str, filtered: list[tuple], *, search_k: int) -> list:
@@ -214,14 +216,27 @@ def build_retriever(index_path: str):
     return vsm.get_retriever(), vsm.vectorstore
 
 
-def retrieval_max_distance() -> float | None:
-    """RETRIEVAL_MAX_DISTANCE>0 时启用 L2 距离过滤（越小越相似）。"""
-    v = float(getattr(settings, "RETRIEVAL_MAX_DISTANCE", 0) or 0)
+def retrieval_max_distance(kb_override: float | None = None) -> float | None:
+    """解析生效的 L2 距离阈值：知识库配置优先，其次全局 RETRIEVAL_MAX_DISTANCE；<=0 视为不过滤。"""
+    v = kb_override if kb_override is not None else getattr(settings, "RETRIEVAL_MAX_DISTANCE", 0)
+    v = float(v or 0)
     return v if v > 0 else None
 
 
-def _filter_scored_pairs(pairs: list[tuple]) -> list[tuple]:
-    max_d = retrieval_max_distance()
+def kb_retrieval_max_distance(session: Session, kb_id: str) -> float | None:
+    """从知识库配置解析阈值（库上未配置则回落全局默认）。"""
+    from docloom.infra.repos.kb_repo import get_kb_by_id
+
+    kb = get_kb_by_id(session, kb_id)
+    return retrieval_max_distance(getattr(kb, "retrieval_max_distance", None) if kb else None)
+
+
+_UNSET_DISTANCE = object()
+
+
+def _filter_scored_pairs(pairs: list[tuple], max_distance=_UNSET_DISTANCE) -> list[tuple]:
+    # 未显式传阈值时读全局配置；显式传 None 表示该次检索不做距离过滤
+    max_d = retrieval_max_distance() if max_distance is _UNSET_DISTANCE else max_distance
     if max_d is None:
         return pairs
     return [(doc, score) for doc, score in pairs if float(score) <= max_d]
@@ -272,6 +287,7 @@ def retrieve_docs_with_retry(
     search_k: int,
     metadata_filter=None,
     max_retries: int = 2,
+    max_distance=_UNSET_DISTANCE,
 ) -> list:
     """向量检索漏斗：FAISS → L2 →（可选）Rerank → 截 search_k；metadata_filter 为 None 时检索整库。"""
     retrieve_k = search_k
@@ -296,7 +312,7 @@ def retrieve_docs_with_retry(
                     fetch_k=fetch_k,
                 )
                 pairs = [(d, 0.0) for d in raw]
-            filtered = _filter_scored_pairs(pairs)
+            filtered = _filter_scored_pairs(pairs, max_distance)
             if not filtered:
                 return []
             return _apply_rerank_or_degrade(question, filtered, search_k=search_k)
@@ -323,6 +339,7 @@ def retrieve_scoped_docs_cached(
     cache_redis: redis.Redis | None,
     artifact_id: str,
     scope_token: str,
+    max_distance=_UNSET_DISTANCE,
 ) -> list:
     """带 Redis 缓存的范围内向量检索（供 query_knowledge_base 工具调用）。"""
     question_norm = normalize_question(question)
@@ -336,6 +353,7 @@ def retrieve_scoped_docs_cached(
                 search_k=search_k,
                 question_norm=question_norm,
                 scope_token=scope_token,
+                max_distance=None if max_distance is _UNSET_DISTANCE else max_distance,
             )
             cached = cache_redis.get(cache_key)
             if cached:
@@ -349,6 +367,7 @@ def retrieve_scoped_docs_cached(
             question_norm,
             search_k=search_k,
             metadata_filter=metadata_filter,
+            max_distance=max_distance,
         )
         if cache_redis is not None and cache_key and docs:
             try:
@@ -922,6 +941,7 @@ async def _stream_answer_events(
                 base_filter=metadata_filter,
                 text=question,
             )
+            pre_max_distance = kb_retrieval_max_distance(session, kb_id)
         preflight_docs = await asyncio.to_thread(
             retrieve_scoped_docs_cached,
             kb_id=kb_id,
@@ -932,6 +952,7 @@ async def _stream_answer_events(
             cache_redis=cache_redis,
             artifact_id=artifact_id,
             scope_token=retrieval_cache_scope_token(scope_token, pre_named_doc),
+            max_distance=pre_max_distance,
         )
         if not preflight_docs:
             with db_session.session_scope() as session:

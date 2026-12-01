@@ -61,6 +61,8 @@ def update_kb(
     *,
     name: str | None = None,
     description: str | None = None,
+    retrieval_max_distance: float | None = None,
+    clear_retrieval_max_distance: bool = False,
 ) -> KnowledgeBase | None:
     kb = session.get(KnowledgeBase, kb_id)
     if not kb:
@@ -69,6 +71,10 @@ def update_kb(
         kb.name = name
     if description is not None:
         kb.description = description
+    if clear_retrieval_max_distance:
+        kb.retrieval_max_distance = None
+    elif retrieval_max_distance is not None:
+        kb.retrieval_max_distance = retrieval_max_distance
     session.add(kb)
     return kb
 

@@ -37,6 +37,12 @@ def run_migrations() -> None:
             conn.execute(text("ALTER TABLE document ADD COLUMN thumbnail_key VARCHAR"))
             logger.info("Added document.thumbnail_key column")
 
+        if _table_exists(inspector, "knowledgebase") and not _column_exists(
+            inspector, "knowledgebase", "retrieval_max_distance"
+        ):
+            conn.execute(text("ALTER TABLE knowledgebase ADD COLUMN retrieval_max_distance FLOAT"))
+            logger.info("Added knowledgebase.retrieval_max_distance column")
+
         if _table_exists(inspector, "conversation"):
             if not _column_exists(inspector, "conversation", "scope_type"):
                 conn.execute(text("ALTER TABLE conversation ADD COLUMN scope_type VARCHAR"))

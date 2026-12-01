@@ -318,3 +318,23 @@ def has_any_chunk(session: Session, kb_id: str) -> bool:
             .where(Document.kb_id == kb_id)
         ).one()
     ) > 0
+
+def count_documents_by_kb(session: Session, kb_id: str) -> int:
+    """知识库内文档总数（含索引失败文档，便于和片段数对照）。"""
+    return int(
+        session.exec(
+            select(func.count()).select_from(Document).where(Document.kb_id == kb_id)
+        ).one()
+    )
+
+
+def count_chunks_by_kb(session: Session, kb_id: str) -> int:
+    """知识库内已切分的片段总数；为 0 说明文档还没有可用于检索的内容。"""
+    return int(
+        session.exec(
+            select(func.count())
+            .select_from(Chunk)
+            .join(Document, Document.id == Chunk.document_id)
+            .where(Document.kb_id == kb_id)
+        ).one()
+    )

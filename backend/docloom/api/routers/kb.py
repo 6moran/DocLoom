@@ -63,6 +63,26 @@ def api_get_kb(
     return success(data=data, request_id=request.state.request_id)
 
 
+@router.get("/knowledge-bases/{kb_id}/stats")
+def api_get_kb_stats(
+    request: Request,
+    kb_id: str,
+    current_user: User = Depends(get_current_user),
+    session: Session = DependsSession,
+    svc: KbService = Depends(get_kb_service),
+):
+    require_kb_owned(session, kb_id, current_user.id)
+
+    data = svc.get_kb_stats(kb_id=kb_id)
+    if not data:
+        raise AppError(
+            error_code=ErrorCode.KB_NOT_FOUND,
+            message="knowledge base not found",
+            status_code=get_status_code(ErrorCode.KB_NOT_FOUND),
+        )
+    return success(data=data, request_id=request.state.request_id)
+
+
 @router.delete("/knowledge-bases/{kb_id}")
 def api_delete_kb(
     request: Request,
@@ -93,7 +113,12 @@ def api_update_kb(
     svc: KbService = Depends(get_kb_service),
 ):
     require_kb_owned(session, kb_id, current_user.id)
-    data = svc.update_kb(kb_id=kb_id, name=req.name, description=req.description)
+    data = svc.update_kb(
+        kb_id=kb_id,
+        name=req.name,
+        description=req.description,
+        retrieval_max_distance=req.retrieval_max_distance,
+    )
     if not data:
         raise AppError(
             error_code=ErrorCode.KB_NOT_FOUND,

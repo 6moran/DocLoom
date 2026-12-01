@@ -45,32 +45,6 @@
 
 细节见 [`docs/architecture/layering.md`](docs/architecture/layering.md) 与 [`docs/architecture/usecases-style.md`](docs/architecture/usecases-style.md)。
 
-## 界面预览
-
-**首页** — Welcome、会话侧栏、选知识库输入框。
-
-<p align="center">
-  <img src="docs/screenshots/home.png" width="100%" alt="首页" />
-</p>
-
-**知识库浏览** — 个人知识库、文件夹树、PDF 上传。
-
-<p align="center">
-  <img src="docs/screenshots/kb-browse.png" width="100%" alt="知识库浏览" />
-</p>
-
-**RAG 对话与引用** — 库内有答案的问题，回答流式返回并附来源引用。
-
-<p align="center">
-  <img src="docs/screenshots/rag-chat.png" width="100%" alt="RAG 对话与引用" />
-</p>
-
-**检索拒答** — 库外问题或距离未过阈值时拒答，避免幻觉。
-
-<p align="center">
-  <img src="docs/screenshots/retrieval-refusal.png" width="100%" alt="检索拒答" />
-</p>
-
 ## 快速开始
 
 ### 1. 起基础设施
@@ -164,6 +138,3 @@ python ../eval/run_rag_eval.py         # Golden 20 检索评估
 | POST | `/api/v1/documents` | 上传 PDF 并触发索引 |
 | POST | `/api/v1/chat/stream` | 流式问答（SSE） |
 
-## License
-
-MIT

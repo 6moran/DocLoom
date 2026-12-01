@@ -112,7 +112,8 @@ def test_patch_kb_rejects_negative_distance(auth_client):
     r = auth_client.patch(
         f"/api/v1/knowledge-bases/{kb_id}", json={"retrieval_max_distance": -1}
     )
-    assert r.status_code == 422
+    # 统一响应体把请求校验失败收敛为 400，与其它接口保持一致
+    assert r.status_code == 400
 
 
 def test_kb_stats_empty_kb(auth_client):

@@ -67,3 +67,20 @@ def test_should_skip_preflight_for_meta_questions():
 
 def test_insufficient_message_constant():
     assert "无法基于文档" in INSUFFICIENT_RETRIEVAL_MSG
+
+
+def test_resolve_retrieval_fetch_k_capped(monkeypatch):
+    import docloom.settings as settings_mod
+
+    class _Idx:
+        ntotal = 1287
+
+    class _VS:
+        index = _Idx()
+
+    monkeypatch.setattr(settings_mod.settings, "RETRIEVAL_MAX_FETCH_K", 1000)
+    assert _resolve_retrieval_fetch_k(_VS(), 5, {"document_id": "x"}) == 1000
+
+    # 上限低于 search_k 推导出的基数时，仍要保证至少取到 base
+    monkeypatch.setattr(settings_mod.settings, "RETRIEVAL_MAX_FETCH_K", 3)
+    assert _resolve_retrieval_fetch_k(_VS(), 5, {"document_id": "x"}) == 20

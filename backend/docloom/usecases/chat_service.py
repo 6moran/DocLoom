@@ -269,15 +269,20 @@ def should_skip_retrieval_preflight(question: str) -> bool:
 
 
 def _resolve_retrieval_fetch_k(vectorstore, search_k: int, metadata_filter) -> int:
-    """LangChain FAISS 带 filter 时先在全库取 top fetch_k 再过滤；scope 下过小的 fetch_k 会漏掉目标文档。"""
+    """LangChain FAISS 带 filter 时先在全库取 top fetch_k 再过滤；scope 下过小的 fetch_k 会漏掉目标文档。
+
+    带过滤时取 ntotal 才不漏，但大库整库打分同样会拖慢响应，因此按 RETRIEVAL_MAX_FETCH_K 设上限：
+    命中的文档数不超过上限时行为与原来一致，超过则用上限换取响应时间（宁可少取不可卡死）。
+    """
     base = max(search_k * 4, 20)
     if metadata_filter is None:
         return base
     index = getattr(vectorstore, "index", None)
     ntotal = getattr(index, "ntotal", 0) if index is not None else 0
+    cap = max(int(getattr(settings, "RETRIEVAL_MAX_FETCH_K", 0) or 0), base)
     if isinstance(ntotal, int) and ntotal > 0:
-        return ntotal
-    return max(base, 500)
+        return min(ntotal, cap)
+    return min(max(base, 500), cap)
 
 
 def retrieve_docs_with_retry(

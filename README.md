@@ -149,6 +149,7 @@ python ../eval/run_rag_eval.py         # Golden 20 检索评估
 | `RETRIEVAL_MAX_DISTANCE` | 全局检索距离阈值，超过即拒答；与 Embedding 模型绑定，换模型需重新标定 |
 | `RERANK_ENABLED` / `RERANK_MODEL` | 是否开启重排及重排模型，失败自动降级 |
 | `RETRIEVAL_CACHE_TTL_SECONDS` | 检索结果缓存时长，缓存键绑定索引版本，索引更新即失效 |
+| `RETRIEVAL_MAX_FETCH_K` | 带范围过滤时的候选上限，防止大库整库打分拖慢响应 |
 | `CHAT_RATE_LIMIT_PER_MINUTE` / `CHAT_CONCURRENT_LIMIT` | 对话分钟配额与并发上限 |
 
 阈值可以按库覆盖：`PATCH /api/v1/knowledge-bases/{id}` 传 `retrieval_max_distance`，传 `0` 表示取消覆盖、回落到全局值。适合「一个库是规范文档（严格）、另一个库是零散笔记（宽松）」这类场景。

@@ -90,6 +90,8 @@ class Settings:
     RETRIEVAL_CACHE_TTL_SECONDS = int(os.getenv("RETRIEVAL_CACHE_TTL_SECONDS", "600"))
     # FAISS L2 距离上限（越小越相似）；<=0 表示不按距离过滤（仅空结果拒答）
     RETRIEVAL_MAX_DISTANCE = float(os.getenv("RETRIEVAL_MAX_DISTANCE", "1.26"))
+    # 带 scope 过滤时 FAISS 需先取 top fetch_k 再过滤：上限防止大库整库打分拖慢响应
+    RETRIEVAL_MAX_FETCH_K = int(os.getenv("RETRIEVAL_MAX_FETCH_K", "5000"))
 
     # 检索重排（默认关；CI 用 fake，生产可开 siliconflow）
     RERANK_ENABLED = os.getenv("RERANK_ENABLED", "false").lower() in ("1", "true", "yes")

@@ -1,0 +1,89 @@
+# DocLoom 本地基础设施：PostgreSQL + Redis（缓存 + Celery）+ MinIO（对象存储）
+#
+# 启动：docker compose up -d
+# 停止：docker compose down
+# 查看：docker compose ps
+#
+# 本机 backend/.env 需对齐（见 .env.example）：
+#   DATABASE_URL=postgresql+psycopg://docloom:docloom@127.0.0.1:5432/docloom
+#   CELERY_BROKER_URL=redis://127.0.0.1:6379/1
+#   CELERY_RESULT_BACKEND=redis://127.0.0.1:6379/2
+#   CACHE_REDIS_URL=redis://127.0.0.1:6379/0
+#   S3_ENDPOINT_INTERNAL=http://127.0.0.1:9000
+#
+# 不设 DATABASE_URL 时默认 SQLite（backend/data/docloom.db）。
+# API / Celery worker 仍在本机运行（conda + uvicorn / celery worker）。
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: docloom-postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: docloom
+      POSTGRES_PASSWORD: docloom
+      POSTGRES_DB: docloom
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docloom -d docloom"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: docloom-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  minio:
+    image: minio/minio:latest
+    container_name: docloom-minio
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin123
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: docloom-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 minioadmin minioadmin123 &&
+      mc mb local/kb-files --ignore-existing &&
+      exit 0
+      "
+    restart: "no"
+
+volumes:
+  pg_data:
+  redis_data:
+  minio_data:

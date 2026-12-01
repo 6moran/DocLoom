@@ -955,7 +955,24 @@ async def _stream_answer_events(
             max_distance=pre_max_distance,
         )
         if not preflight_docs:
+            # 拒答同样留痕：事后能区分「库里确实没有」和「阈值定太严」，不至于只剩一句提示
+            logger.info(
+                "retrieval refused: kb=%s scope=%s max_distance=%s question=%.60s",
+                kb_id,
+                scope_token,
+                pre_max_distance,
+                question,
+            )
             with db_session.session_scope() as session:
+                add_retrieval_run(
+                    session,
+                    kb_id=kb_id,
+                    conversation_id=cid,
+                    question_message_id=question_message_id,
+                    query_text=question,
+                    top_k=search_k,
+                    hit_chunks=[],
+                )
                 yield _finished_answer_chunk(
                     session,
                     conversation_id=cid,

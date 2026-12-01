@@ -343,6 +343,10 @@ def retrieve_scoped_docs_cached(
 ) -> list:
     """带 Redis 缓存的范围内向量检索（供 query_knowledge_base 工具调用）。"""
     question_norm = normalize_question(question)
+    # 先解析出生效阈值：缓存键与实际过滤必须用同一个值
+    effective_distance = (
+        retrieval_max_distance() if max_distance is _UNSET_DISTANCE else max_distance
+    )
     cache_key = ""
     docs = None
     if cache_redis is not None:
@@ -353,7 +357,7 @@ def retrieve_scoped_docs_cached(
                 search_k=search_k,
                 question_norm=question_norm,
                 scope_token=scope_token,
-                max_distance=None if max_distance is _UNSET_DISTANCE else max_distance,
+                max_distance=effective_distance,
             )
             cached = cache_redis.get(cache_key)
             if cached:
@@ -367,7 +371,7 @@ def retrieve_scoped_docs_cached(
             question_norm,
             search_k=search_k,
             metadata_filter=metadata_filter,
-            max_distance=max_distance,
+            max_distance=effective_distance,
         )
         if cache_redis is not None and cache_key and docs:
             try:

@@ -2,6 +2,7 @@
 知识库 Repo（infra 实现）
 """
 
+from sqlalchemy import func
 from sqlmodel import Session, select
 
 from docloom.domain.models.kb import KnowledgeBase
@@ -38,10 +39,10 @@ def list_kbs(
     stmt = select(KnowledgeBase).order_by(KnowledgeBase.created_at.desc())
     if owner_user_id:
         stmt = stmt.where(KnowledgeBase.owner_user_id == owner_user_id)
-    count_stmt = select(KnowledgeBase)
+    count_stmt = select(func.count()).select_from(KnowledgeBase)
     if owner_user_id:
         count_stmt = count_stmt.where(KnowledgeBase.owner_user_id == owner_user_id)
-    total = len(session.exec(count_stmt).all())
+    total = int(session.exec(count_stmt).one())
     stmt = stmt.offset((page - 1) * page_size).limit(page_size)
     items = session.exec(stmt).all()
     return list(items), total
